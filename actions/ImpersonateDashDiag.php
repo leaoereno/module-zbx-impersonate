@@ -15,7 +15,9 @@ use Modules\ZbxImpersonate\Helper\DashboardDiagnostics;
 class ImpersonateDashDiag extends CController {
 
 	protected function init(): void {
-		$this->disableCsrfValidation();
+		// CSRF nativo do Zabbix (_csrf_token, gerado em ImpersonateList::
+		// getAjaxCsrfTokens() e enviado pelo post() da view) - NAO chamar
+		// disableCsrfValidation() aqui.
 	}
 
 	protected function checkInput(): bool {

@@ -303,6 +303,9 @@ $require_reason = (int) $data['config']['require_reason'] === 1;
     'use strict';
 
     var REQUIRE_REASON = <?= $require_reason ? 'true' : 'false' ?>;
+    // Token CSRF nativo do Zabbix, um por action de destino (CCsrfTokenHelper::get()
+    // gera um valor diferente para cada action) - ver post() abaixo.
+    var CSRF_TOKENS = <?= json_encode($data['csrf_tokens'], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
 
     var modal = document.getElementById('im-modal');
     var modalBody = document.getElementById('im-modal-body');
@@ -341,13 +344,22 @@ $require_reason = (int) $data['config']['require_reason'] === 1;
     }
 
     function post(action, params) {
+        var body = Object.assign({}, params);
+
+        // _csrf_token e validado pelo proprio framework do Zabbix (CController),
+        // tem que ser gerado PARA esta action especifica - ver getAjaxCsrfTokens()
+        // em ImpersonateList.php. X-Requested-With continua como camada extra.
+        if (CSRF_TOKENS[action]) {
+            body._csrf_token = CSRF_TOKENS[action];
+        }
+
         return fetch('zabbix.php?action=' + action, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/x-www-form-urlencoded',
                 'X-Requested-With': 'XMLHttpRequest'
             },
-            body: new URLSearchParams(params)
+            body: new URLSearchParams(body)
         }).then(function (r) { return r.json(); });
     }
 

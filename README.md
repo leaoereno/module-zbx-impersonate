@@ -668,6 +668,35 @@ frontends atrás de F5 BIG-IP · módulos em `/usr/share/zabbix/modules/`
 
 ## Changelog
 
+### 1.4.1
+
+**Adicionado**
+
+- **Ícone próprio no manifest** (`icon.svg`, na raiz do módulo) — aparece em
+  Administration → General → Modules. Completa o item 14 do `REVIEW.md`.
+
+**Alterado**
+
+- **CSRF nativo do Zabbix** (`_csrf_token`) nas 5 actions AJAX que o fetch() da
+  tela principal chama — `zbx.impersonate.grant`, `.start`, `.dashboards`,
+  `.dashdiag`, `.profile`. `ImpersonateList::getAjaxCsrfTokens()` gera um token
+  por action de destino (`CCsrfTokenHelper::get()`) no load da tela e o `post()`
+  da view envia o token certo para cada uma. Substitui, nessas 5 actions, o
+  esquema próprio POST + `X-Requested-With` que fazia esse papel — o header
+  continua enviado como camada extra, não foi removido. `zbx.impersonate.list`,
+  `.log` (forms `GET`) e `.stop` (link de saída, sem body) **não** foram
+  tocadas: são navegação simples, não formulário POST, e `.stop` é o caminho de
+  escape da impersonação — baixo valor de segurança em trocar, alto custo se
+  algo sair errado. Completa o item 17 do `REVIEW.md`.
+
+> **Testar em `lab-zbx` antes de ir para produção.** Diferente do esquema
+> anterior (sem estado, nunca expira sozinho), o comportamento de
+> `CCsrfTokenHelper` depois de várias submissões na mesma aba (dry-run seguido
+> de aplicar, por exemplo) não foi validado contra uma instância Zabbix real
+> nesta rodada — só por leitura do código-fonte. Se a 2ª submissão numa mesma
+> aba (ex.: "Aplicar alterações" depois do dry-run) voltar com erro de CSRF,
+> reverta a troca nos 5 arquivos (`git revert`) e abra uma issue.
+
 ### 1.4.0
 
 **Adicionado**

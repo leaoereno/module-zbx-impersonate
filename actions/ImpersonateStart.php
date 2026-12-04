@@ -14,10 +14,10 @@ use Modules\ZbxImpersonate\Helper\ImpersonateHelper;
 class ImpersonateStart extends CController {
 
 	protected function init(): void {
-		// O CSRF do Zabbix e substituido aqui por uma checagem propria: POST
-		// obrigatorio + header X-Requested-With. Header customizado nao pode ser
-		// enviado cross-origin sem preflight CORS, entao serve como anti-CSRF.
-		$this->disableCsrfValidation();
+		// CSRF nativo do Zabbix (_csrf_token, gerado em ImpersonateList::
+		// getAjaxCsrfTokens() e enviado pelo post() da view) - NAO chamar
+		// disableCsrfValidation() aqui. POST + X-Requested-With (ver doAction())
+		// continua como camada extra.
 	}
 
 	protected function checkInput(): bool {

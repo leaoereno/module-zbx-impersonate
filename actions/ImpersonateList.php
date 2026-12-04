@@ -116,11 +116,35 @@ class ImpersonateList extends CController {
 			'config'               => $config,
 			'roles_missing_access' => $roles_missing_access,
 			'stale_closed'         => $stale_closed,
-			'recent'               => ImpersonateHelper::getLog(10)
+			'recent'               => ImpersonateHelper::getLog(10),
+			'csrf_tokens'          => $this->getAjaxCsrfTokens()
 		]));
 	}
 
 	// -----------------------------------------------------------------------
+
+	/**
+	 * Token CSRF nativo de cada action AJAX que esta tela chama via fetch() -
+	 * CCsrfTokenHelper::get() gera um token valido PARA a action de destino, nao
+	 * para esta (zbx.impersonate.list). Trocado pelo esquema proprio (POST +
+	 * X-Requested-With) no item 17 do REVIEW.md; o header customizado continua
+	 * como camada extra, ver isAjaxRequest() em cada action.
+	 *
+	 * @return array<string,string>  action => token
+	 */
+	private function getAjaxCsrfTokens(): array {
+		$actions = [
+			'zbx.impersonate.grant', 'zbx.impersonate.start',
+			'zbx.impersonate.dashboards', 'zbx.impersonate.dashdiag', 'zbx.impersonate.profile'
+		];
+		$tokens = [];
+
+		foreach ($actions as $action) {
+			$tokens[$action] = \CCsrfTokenHelper::get($action);
+		}
+
+		return $tokens;
+	}
 
 	private function getModuleConfig(): array {
 		$module = \APP::ModuleManager()->getModule('zbx-impersonate');

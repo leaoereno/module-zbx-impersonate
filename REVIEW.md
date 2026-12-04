@@ -30,6 +30,14 @@ Revisão da tela (dashboard "Correios" com impersonação ativa) + código do re
 > parte `revoke` do item 11 (gestão granular por role) — saíram na 1.4.0. Ver o Changelog no
 > README. Seguem em aberto apenas o item 14 (ícone SVG) e o item 17 (decisão consciente, não é
 > bug).
+>
+> **Addendum (v1.4.1):** os dois itens que restavam saíram nesta versão. Item 14 — ícone próprio
+> (`icon.svg`) no manifest. Item 17 — CSRF nativo (`_csrf_token`) nas 5 actions AJAX chamadas pela
+> tela principal (`grant`, `start`, `dashboards`, `dashdiag`, `profile`); `list`, `log` (forms
+> `GET`) e `stop` (link de saída da impersonação) ficaram de fora de propósito — não são POST de
+> formulário, e `stop` é o caminho de escape, onde o custo de um erro é desproporcional ao ganho de
+> segurança de trocar. Ver o Changelog no README, inclusive o aviso para testar em `lab-zbx` antes
+> de produção. Não há mais itens abertos desta revisão.
 
 ---
 
