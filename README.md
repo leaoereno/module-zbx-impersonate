@@ -87,6 +87,11 @@ Configuração fica no bloco `config` do `manifest.json`:
     "encrypt_origin_sessionid": 1,
     "require_reason": 0,
     "stale_after": 86400,
+    "notify_target": 0,
+    "notify_smtp_host": "",
+    "notify_smtp_port": 25,
+    "notify_from_email": "",
+    "notify_from_name": "Zabbix",
     "debug": 0,
     "debug_file": ""
 }
@@ -106,8 +111,45 @@ Configuração fica no bloco `config` do `manifest.json`:
 | `encrypt_origin_sessionid` | `1` | Cifra o token da sessão de origem no banco |
 | `require_reason` | `0` | Exige justificativa antes de iniciar |
 | `stale_after` | `86400` | Segundos até um evento aberto ser fechado como `stale` |
+| `notify_target` | `0` | Notifica por e-mail o usuário impersonado a cada início de sessão |
+| `notify_smtp_host` | `""` | Host do relay SMTP usado pela notificação (obrigatório se `notify_target: 1`) |
+| `notify_smtp_port` | `25` | Porta do relay SMTP |
+| `notify_from_email` | `""` | Endereço de origem do e-mail (obrigatório se `notify_target: 1`) |
+| `notify_from_name` | `"Zabbix"` | Nome de exibição do remetente |
 | `debug` | `0` | Registra o motivo real de cada falha interna, mais um trap de erro fatal |
 | `debug_file` | `""` | Arquivo próprio de diagnóstico. Vazio = usa o `error_log()` do PHP |
+
+### Notificação por e-mail ao usuário impersonado (`notify_target`)
+
+Com `notify_target: 1`, toda vez que uma impersonação **inicia com sucesso** o módulo manda um
+e-mail para o usuário alvo — "sua conta foi acessada por X às Y para Z", prática comum em políticas
+de auditoria formal. É **opt-in** (default `0`) porque depende de infraestrutura de e-mail que só
+existe em alguns ambientes.
+
+```json
+"notify_target": 1,
+"notify_smtp_host": "192.168.0.150",
+"notify_smtp_port": 25,
+"notify_from_email": "zabbix-noc@example.com",
+"notify_from_name": "Zabbix NOC"
+```
+
+Pontos importantes:
+
+- **Opcional e best-effort.** Qualquer falha no envio (SMTP fora do ar, destinatário sem e-mail
+  cadastrado, `notify_smtp_host`/`notify_from_email` vazios) é só debug-logada — **nunca** impede a
+  impersonação de funcionar. A notificação é um extra, não uma trava.
+- **A infraestrutura nativa de alertas do Zabbix não pode ser usada em módulos** (as tabelas
+  `alerts`/`task` têm FKs e schema incompatíveis com uma inserção fora do core). O envio é via
+  `exec()` + `curl` contra um relay SMTP, o mesmo caminho documentado para módulos deste tipo.
+- **Dispara em background** (`&` no shell) para uma conexão SMTP lenta ou travada não atrasar a
+  resposta HTTP de `zbx.impersonate.start` — o Super Admin não espera pelo envio.
+- **Destino: a *media* do tipo Email ativa do usuário alvo** (`Users → <usuário> → Media`), não um
+  campo de e-mail do perfil (o Zabbix não tem um). Usuário sem media de e-mail ativa não recebe
+  nada — e isso não é erro, só não há para onde mandar.
+- O corpo do e-mail inclui quem impersonou, quando, de qual IP, modo (somente leitura ou não),
+  expiração e o motivo informado (se `require_reason` estiver ligado).
+- Requer `curl` instalado no servidor do frontend e alcance de rede até `notify_smtp_host:notify_smtp_port`.
 
 ### Depurando (`debug`)
 
@@ -417,6 +459,27 @@ Super Admin, e `stop` só faz algo com um estado de impersonação assinado e v�
 existe unicamente para que o `CModuleManager` carregue o `Module.php` durante a impersonação —
 sem isso o guard de somente-leitura, o banner e o botão de sair simplesmente não existiriam.
 
+### Gestão granular por role (grant **e** revoke)
+
+O botão **Gerenciar acesso do módulo por role**, sempre visível no mesmo card, abre uma lista com
+**todas** as roles e uma checkbox por role indicando se ela enxerga o módulo agora. Diferente do
+botão "Liberar em todas", aqui a escolha é role a role, e desmarcar uma checkbox **revoga** o
+acesso — pensado para quem quer tirar o módulo de roles específicas (ex.: um ambiente com roles
+segregadas por time, onde só alguns times devem poder impersonar).
+
+Mesmo fluxo de segurança do grant em massa:
+
+- Dry-run sempre primeiro — o Super Admin vê nominalmente **quais** roles seriam alteradas (e em
+  que sentido, concedido ou revogado) antes de confirmar;
+- Só `rules.modules` é enviado no `role.update` — nenhuma outra permissão da role é tocada;
+- Roles `readonly = 1` aparecem desabilitadas na lista, com o motivo (`CRole::checkReadonly()`
+  recusa qualquer update nelas);
+- **A própria role de quem está usando a tela nunca pode ser revogada por aqui.** Revogar o acesso
+  da própria role ocultaria o módulo (menu, guard de somente-leitura, botão de sair) para o próprio
+  Super Admin, sem aviso visível até a próxima navegação. Essa checkbox aparece desabilitada com o
+  rótulo "sua role atual" — quem tiver certeza que quer fazer isso usa a UI nativa (`Users → User
+  roles → <role> → Access to modules`), que mostra o efeito antes de salvar.
+
 ---
 
 ## Estrutura
@@ -604,6 +667,29 @@ frontends atrás de F5 BIG-IP · módulos em `/usr/share/zabbix/modules/`
 ---
 
 ## Changelog
+
+### 1.4.0
+
+**Adicionado**
+
+- **Notificação por e-mail ao usuário impersonado** (`notify_target`, default `0`/desligado) —
+  "sua conta foi acessada por X às Y para Z". Opt-in, best-effort (nunca bloqueia a impersonação),
+  enviado via `curl` contra um relay SMTP em background (a infraestrutura nativa de alertas do
+  Zabbix não pode ser usada em módulos). Destino: a *media* do tipo Email ativa do usuário alvo.
+  Completa o item 9 do `REVIEW.md`.
+- **Gestão granular de acesso ao módulo por role** (botão *Gerenciar acesso do módulo por role*) —
+  grant **e** revoke role a role, com dry-run e lista nominal antes de aplicar, simétrico ao botão
+  "Liberar em todas as roles" que só concedia. A própria role de quem está logado nunca pode ser
+  revogada por essa tela, para não se auto-excluir do módulo sem aviso. Completa a parte `revoke`
+  do item 11 do `REVIEW.md`.
+
+**Corrigido**
+
+- `grantModuleAccessToAllRoles()` não considerava `modules.default_access` ao calcular se uma role
+  já tinha acesso (só olhava a regra explícita) — podia contar uma role com acesso só por default
+  como "sem acesso" e mandar um `role.update` redundante. Agora usa o mesmo cálculo de
+  `roleHasModuleAccess()` (extraído para `resolveModuleAccessFromRules()`, compartilhado pelas
+  duas funções e pela nova gestão granular).
 
 ### 1.3.1
 

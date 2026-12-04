@@ -743,10 +743,34 @@ class ImpersonateHelper {
 	}
 
 	/**
-	 * O role informado tem acesso a ESTE modulo?
+	 * Resolve, a partir do array "rules" que API::Role()->get() devolve (com
+	 * selectRules incluindo 'modules' e 'modules.default_access'), se a role tem
+	 * acesso a ESTE modulo.
 	 *
 	 * Modelo do Zabbix: existe role_rule 'modules.module.<moduleid>' explicita (0/1);
 	 * na falta dela vale 'modules.default_access' (default 1).
+	 *
+	 * Extraido para fora de roleHasModuleAccess() porque listRolesModuleAccess() e
+	 * applyModuleAccessChanges() precisam do MESMO calculo para varias roles de uma
+	 * vez (um unico API::Role()->get() em lote, em vez de uma chamada por role).
+	 */
+	private static function resolveModuleAccessFromRules(array $rules, string $moduleid): bool {
+		if (array_key_exists('modules', $rules) && is_array($rules['modules'])) {
+			foreach ($rules['modules'] as $module) {
+				// Comparacao normalizada: o get() devolve moduleid como int e status
+				// como string.
+				if ((string) $module['moduleid'] === $moduleid) {
+					return (int) $module['status'] === 1;
+				}
+			}
+		}
+
+		return !array_key_exists('modules.default_access', $rules)
+			|| (int) $rules['modules.default_access'] === 1;
+	}
+
+	/**
+	 * O role informado tem acesso a ESTE modulo?
 	 *
 	 * Importa muito: se o role do alvo nao enxerga o modulo, o CModuleManager nem
 	 * instancia o Module.php durante a impersonacao - ou seja, o guard de
@@ -784,18 +808,54 @@ class ImpersonateHelper {
 			return null;
 		}
 
-		$rules = $roles[0]['rules'];
+		return self::resolveModuleAccessFromRules($roles[0]['rules'], $moduleid);
+	}
 
-		if (array_key_exists('modules', $rules) && is_array($rules['modules'])) {
-			foreach ($rules['modules'] as $module) {
-				if ((string) $module['moduleid'] === $moduleid) {
-					return (int) $module['status'] === 1;
-				}
-			}
+	/**
+	 * Todas as roles com o status atual de acesso a este modulo, para a tela de
+	 * gestao granular (grant/revoke por role).
+	 *
+	 * @return array  ['roles'=>[['roleid'=>string,'name'=>string,'readonly'=>bool,
+	 *                 'has_access'=>bool], ...], 'error'=>string]
+	 */
+	public static function listRolesModuleAccess(string $moduleid): array {
+		$out = ['roles' => [], 'error' => ''];
+
+		if ($moduleid === '') {
+			$out['error'] = _('Modulo sem moduleid - o modulo esta habilitado em Administration -> Modules?');
+
+			return $out;
 		}
 
-		return !array_key_exists('modules.default_access', $rules)
-			|| (int) $rules['modules.default_access'] === 1;
+		try {
+			$roles = \API::Role()->get([
+				'output'      => ['roleid', 'name', 'readonly'],
+				'selectRules' => ['modules', 'modules.default_access'],
+				'sortfield'   => 'name'
+			]);
+		}
+		catch (\Throwable $e) {
+			$out['error'] = _s('Falha ao consultar as roles: %1$s', $e->getMessage());
+
+			return $out;
+		}
+
+		if (!is_array($roles)) {
+			$out['error'] = _('Nenhuma role retornada pela API.');
+
+			return $out;
+		}
+
+		foreach ($roles as $role) {
+			$out['roles'][] = [
+				'roleid'     => (string) $role['roleid'],
+				'name'       => (string) $role['name'],
+				'readonly'   => (int) $role['readonly'] === 1,
+				'has_access' => self::resolveModuleAccessFromRules($role['rules'] ?? [], $moduleid)
+			];
+		}
+
+		return $out;
 	}
 
 	/**
@@ -843,7 +903,7 @@ class ImpersonateHelper {
 
 		$options = [
 			'output'      => ['roleid', 'name', 'readonly'],
-			'selectRules' => ['modules'],
+			'selectRules' => ['modules', 'modules.default_access'],
 			'sortfield'   => 'name'
 		];
 
@@ -868,20 +928,8 @@ class ImpersonateHelper {
 
 		foreach ($roles as $role) {
 			$name = (string) $role['name'];
-			$has_access = false;
 
-			if (array_key_exists('rules', $role) && array_key_exists('modules', $role['rules'])) {
-				foreach ($role['rules']['modules'] as $module) {
-					// Comparacao normalizada: o get() devolve moduleid como int
-					// e status como string.
-					if ((string) $module['moduleid'] === $moduleid) {
-						$has_access = ((int) $module['status'] === 1);
-						break;
-					}
-				}
-			}
-
-			if ($has_access) {
+			if (self::resolveModuleAccessFromRules($role['rules'] ?? [], $moduleid)) {
 				$out['already']++;
 				continue;
 			}
@@ -924,6 +972,148 @@ class ImpersonateHelper {
 			}
 
 			$out['granted'][] = $name;
+		}
+
+		return $out;
+	}
+
+	/**
+	 * Aplica mudancas GRANULARES de acesso ao modulo: concede nas roles de
+	 * $grant_roleids que ainda nao tem, revoga nas roles de $revoke_roleids que
+	 * ainda tem. Roles fora das duas listas nao sao tocadas.
+	 *
+	 * Simetrico a grantModuleAccessToAllRoles() (mesma seguranca do update, ver o
+	 * comentario la: so "rules.modules" e enviado, o resto da role fica intacto),
+	 * mas aqui a selecao e explicita - o botao "Liberar em todas" existe para o
+	 * caso comum (ambiente novo, todas as roles negadas); esta funcao e para
+	 * ajuste fino, incluindo revogar.
+	 *
+	 * Uma role aparece em NO MAXIMO uma lista: se estiver nas duas, $grant_roleids
+	 * vence (ver $want_revoke abaixo) - evita ambiguidade sem o caller ter que
+	 * garantir listas disjuntas.
+	 *
+	 * @param string   $moduleid
+	 * @param string[] $grant_roleids
+	 * @param string[] $revoke_roleids
+	 * @param bool     $dry_run         true = so simula e devolve o que faria.
+	 *
+	 * @return array  ['granted'=>string[], 'revoked'=>string[], 'already'=>string[],
+	 *                 'readonly'=>string[], 'blocked_self'=>string[], 'failed'=>string[],
+	 *                 'would_grant'=>array[], 'would_revoke'=>array[], 'error'=>string]
+	 */
+	public static function applyModuleAccessChanges(string $moduleid, array $grant_roleids,
+			array $revoke_roleids, bool $dry_run = false): array {
+
+		$out = ['granted' => [], 'revoked' => [], 'already' => [], 'readonly' => [], 'blocked_self' => [],
+			'failed' => [], 'would_grant' => [], 'would_revoke' => [], 'error' => ''
+		];
+
+		if ($moduleid === '') {
+			$out['error'] = _('Modulo sem moduleid - o modulo esta habilitado em Administration -> Modules?');
+
+			return $out;
+		}
+
+		$roleids = array_values(array_unique(array_merge($grant_roleids, $revoke_roleids)));
+
+		if (!$roleids) {
+			return $out;
+		}
+
+		try {
+			$roles = \API::Role()->get([
+				'output'      => ['roleid', 'name', 'readonly'],
+				'selectRules' => ['modules', 'modules.default_access'],
+				'roleids'     => $roleids
+			]);
+		}
+		catch (\Throwable $e) {
+			$out['error'] = _s('Falha ao consultar as roles: %1$s', $e->getMessage());
+
+			return $out;
+		}
+
+		if (!is_array($roles)) {
+			$out['error'] = _('Nenhuma role retornada pela API.');
+
+			return $out;
+		}
+
+		$grant_set = array_flip($grant_roleids);
+		$revoke_set = array_flip($revoke_roleids);
+
+		// Role do Super Admin que esta chamando AGORA. Ver o bloco "blocked_self"
+		// abaixo.
+		$current_roleid = (string) (\CWebUser::$data['roleid'] ?? '');
+
+		foreach ($roles as $role) {
+			$roleid = (string) $role['roleid'];
+			$name = (string) $role['name'];
+			$has_access = self::resolveModuleAccessFromRules($role['rules'] ?? [], $moduleid);
+
+			$want_grant = array_key_exists($roleid, $grant_set);
+			$want_revoke = !$want_grant && array_key_exists($roleid, $revoke_set);
+
+			if (!$want_grant && !$want_revoke) {
+				continue;
+			}
+
+			$desired_status = $want_grant ? 1 : 0;
+
+			if (($desired_status === 1) === $has_access) {
+				$out['already'][] = $name;
+				continue;
+			}
+
+			// Nunca revogar o acesso da PROPRIA role de quem esta chamando: isso
+			// ocultaria o modulo (menu, guard de somente-leitura, botao de sair)
+			// para o proprio Super Admin sem aviso nenhum na hora - ele simplesmente
+			// deixaria de ver "Impersonate" no menu na proxima navegacao. Quem tiver
+			// certeza faz pela UI nativa (Users -> User roles -> Access to modules),
+			// que mostra o efeito antes de salvar.
+			if ($desired_status === 0 && $current_roleid !== '' && $roleid === $current_roleid) {
+				$out['blocked_self'][] = $name;
+				continue;
+			}
+
+			// CRole::checkReadonly() recusa QUALQUER update em role readonly, mesmo
+			// so de nome. Na pratica e a "Super admin role" (roleid 3).
+			if ((int) $role['readonly'] === 1) {
+				$out['readonly'][] = $name;
+				continue;
+			}
+
+			if ($dry_run) {
+				$bucket = $desired_status === 1 ? 'would_grant' : 'would_revoke';
+				$out[$bucket][] = ['roleid' => $roleid, 'name' => $name];
+				continue;
+			}
+
+			try {
+				$result = \API::Role()->update([
+					'roleid' => $roleid,
+					'rules'  => [
+						'modules' => [
+							['moduleid' => $moduleid, 'status' => $desired_status]
+						]
+					]
+				]);
+			}
+			catch (\Throwable $e) {
+				$out['failed'][] = $name.' ('.$e->getMessage().')';
+				continue;
+			}
+
+			// O wrapper de frontend nao lanca excecao: empilha a mensagem e retorna false.
+			if ($result === false) {
+				$messages = \CMessageHelper::getMessages();
+				$detail = $messages ? (string) end($messages)['message'] : _('erro desconhecido');
+
+				$out['failed'][] = $name.' ('.$detail.')';
+				continue;
+			}
+
+			$out[$desired_status === 1 ? 'granted' : 'revoked'][] = $name;
 		}
 
 		return $out;
@@ -1120,6 +1310,20 @@ class ImpersonateHelper {
 			$actor_username, (string) $target['username'], $logid, $readonly ? 1 : 0, $ttl
 		));
 
+		// Best-effort - nunca pode impedir a impersonacao de ter funcionado. Ver o
+		// try/catch proprio dentro de notifyTarget().
+		self::notifyTarget([
+			'target_userid'   => $target_userid,
+			'target_username' => (string) $target['username'],
+			'actor_username'  => $actor_username,
+			'started'         => $now,
+			'expires'         => $ttl > 0 ? $now + $ttl : 0,
+			'readonly'        => $readonly ? 1 : 0,
+			'reason'          => $reason,
+			'clientip'        => \CWebUser::getIp(),
+			'logid'           => $logid
+		]);
+
 		return ['success' => true, 'error' => '', 'target' => $target];
 	}
 
@@ -1236,6 +1440,219 @@ class ImpersonateHelper {
 				' AND userid='.\zbx_dbstr((string) $userid),
 			1
 		);
+	}
+
+	// -----------------------------------------------------------------------
+	// Notificacao por e-mail ao usuario impersonado
+	// -----------------------------------------------------------------------
+
+	/**
+	 * Enderecos de e-mail ATIVOS do usuario (media do tipo Email, media ativa,
+	 * media type ativo).
+	 *
+	 * media.sendto para media do tipo Email e um array JSON desde que o Zabbix
+	 * passou a aceitar varios destinatarios na mesma media - tratamos os dois
+	 * formatos (JSON e string simples, de instalacoes/medias mais antigas).
+	 *
+	 * type=0 (Email), active=0 (media ativa) e status=0 (media type ativo) sao os
+	 * mesmos literais ja usados em ImpersonateProfile/getUserMedias() para estas
+	 * colunas - evita depender do nome exato de uma constante (MEDIA_TYPE_EMAIL
+	 * etc.) que, se estiver errado, e Fatal Error de constante indefinida no
+	 * PHP 8, nao um aviso.
+	 *
+	 * @return string[]  Enderecos unicos, validados com FILTER_VALIDATE_EMAIL.
+	 */
+	public static function getUserEmailAddresses(int $userid): array {
+		$out = [];
+		$result = \DBselect(
+			'SELECT m.sendto'.
+			' FROM media m'.
+			' JOIN media_type mt ON mt.mediatypeid=m.mediatypeid'.
+			' WHERE m.userid='.\zbx_dbstr((string) $userid).
+				' AND mt.type=0 AND m.active=0 AND mt.status=0'
+		);
+
+		while ($row = \DBfetch($result)) {
+			$sendto = (string) $row['sendto'];
+			$decoded = json_decode($sendto, true);
+			// json_decode($sendto) pode devolver um array (varios destinatarios), uma
+			// string (sendto era um JSON de string unica) ou null (nao era JSON - o
+			// caso mais comum, sendto como texto plano "fulano@dominio.com").
+			$candidates = is_array($decoded) ? $decoded : (is_string($decoded) ? [$decoded] : [$sendto]);
+
+			foreach ($candidates as $addr) {
+				$addr = trim((string) $addr);
+
+				if ($addr !== '' && filter_var($addr, FILTER_VALIDATE_EMAIL) !== false
+						&& !in_array($addr, $out, true)) {
+					$out[] = $addr;
+				}
+			}
+		}
+
+		return $out;
+	}
+
+	/**
+	 * Notifica por e-mail o usuario que esta sendo impersonado - "sua conta foi
+	 * acessada por X as Y para Z", pratica comum em politicas de auditoria formal.
+	 *
+	 * Best-effort e opt-in (config "notify_target", default 0): qualquer falha
+	 * aqui so e debug-logada e NUNCA interrompe start() - a notificacao e um
+	 * extra, nao uma condicao para a impersonacao funcionar.
+	 *
+	 * A infraestrutura nativa de alertas do Zabbix (tabelas `alerts`/`task`) nao
+	 * pode ser usada de dentro de um modulo - restricoes de FK e schema
+	 * incompativel. O caminho suportado e enviar via `curl` contra um relay SMTP
+	 * (ver sendMail()).
+	 *
+	 * @param array $ctx  target_userid, target_username, actor_username, started,
+	 *                    expires, readonly, reason, clientip, logid.
+	 */
+	public static function notifyTarget(array $ctx): void {
+		try {
+			if ((int) self::option('notify_target', 0) !== 1) {
+				return;
+			}
+
+			$host = trim((string) self::option('notify_smtp_host', ''));
+			$from = trim((string) self::option('notify_from_email', ''));
+
+			if ($host === '' || $from === '' || filter_var($from, FILTER_VALIDATE_EMAIL) === false) {
+				self::debug(
+					'notifyTarget: notify_target=1 mas notify_smtp_host/notify_from_email ausente ou '.
+					'invalido no manifest - notificacao ignorada'
+				);
+
+				return;
+			}
+
+			$addresses = self::getUserEmailAddresses((int) $ctx['target_userid']);
+
+			if (!$addresses) {
+				self::debug(sprintf(
+					'notifyTarget: usuario alvo "%s" sem media de e-mail ativa - nada a notificar',
+					(string) $ctx['target_username']
+				));
+
+				return;
+			}
+
+			$port = (int) self::option('notify_smtp_port', 25);
+			$from_name = trim((string) self::option('notify_from_name', 'Zabbix'));
+
+			self::sendMail(
+				$host, $port, $from, $from_name, $addresses,
+				self::stripCrlf(_('Zabbix: sua conta foi acessada em modo impersonacao')),
+				self::buildNotifyBody($ctx)
+			);
+		}
+		catch (\Throwable $e) {
+			self::debug('notifyTarget: '.$e->getMessage());
+		}
+	}
+
+	/** Remove CR/LF de um valor que vai para um cabecalho de e-mail (injecao de header). */
+	private static function stripCrlf(string $value): string {
+		return str_replace(["\r", "\n"], '', $value);
+	}
+
+	private static function buildNotifyBody(array $ctx): string {
+		$lines = [];
+
+		$lines[] = _s('Sua conta Zabbix ("%1$s") foi acessada em modo impersonacao.',
+			(string) $ctx['target_username']
+		);
+		$lines[] = '';
+		$lines[] = _s('Acessada por: %1$s', (string) $ctx['actor_username']);
+		$lines[] = _s('Em: %1$s', date('d/m/Y H:i:s', (int) $ctx['started']));
+		$lines[] = _s('Origem (IP): %1$s', (string) $ctx['clientip']);
+		$lines[] = _s('Modo: %1$s',
+			((int) $ctx['readonly'] === 1) ? _('somente leitura') : _('leitura e escrita')
+		);
+		$lines[] = _s('Expira em: %1$s', (int) $ctx['expires'] > 0
+			? date('d/m/Y H:i:s', (int) $ctx['expires'])
+			: _('sem expiracao automatica')
+		);
+
+		if ((string) $ctx['reason'] !== '') {
+			$lines[] = _s('Motivo informado: %1$s', (string) $ctx['reason']);
+		}
+
+		$lines[] = '';
+		$lines[] = _('Se voce nao reconhece ou nao esperava este acesso, contate a equipe responsavel '.
+			'pela administracao deste Zabbix.');
+		$lines[] = '';
+		$lines[] = _s(
+			'Esta e uma notificacao automatica do modulo Impersonate. Registro completo em '.
+				'module_impersonate_log (logid %1$d).',
+			(int) $ctx['logid']
+		);
+
+		return implode("\r\n", $lines);
+	}
+
+	/**
+	 * Dispara o e-mail via curl contra um relay SMTP, em BACKGROUND.
+	 *
+	 * A infraestrutura de e-mail do Zabbix nao pode ser usada em modulos (ver
+	 * notifyTarget()); exec()+curl e o caminho documentado para este caso.
+	 *
+	 * Roda em background (shell `&`) para uma conexao SMTP lenta/travada nao
+	 * atrasar a resposta HTTP de start() - a notificacao e best-effort, o
+	 * Super Admin nao deveria esperar por ela. O arquivo temporario e apagado
+	 * pelo PROPRIO shell em background, depois que o curl termina: apaga-lo
+	 * aqui no PHP apagaria antes do curl conseguir le-lo.
+	 */
+	private static function sendMail(string $host, int $port, string $from, string $from_name,
+			array $addresses, string $subject, string $body): void {
+
+		if (!function_exists('exec')) {
+			self::debug('sendMail: exec() desabilitado neste PHP (disable_functions) - notificacao nao enviada');
+
+			return;
+		}
+
+		$tmp = tempnam(sys_get_temp_dir(), 'zbxi_mail_');
+
+		if ($tmp === false) {
+			self::debug('sendMail: tempnam() falhou - sem diretorio temporario gravavel?');
+
+			return;
+		}
+
+		$headers = [
+			'From: '.self::stripCrlf($from_name).' <'.self::stripCrlf($from).'>',
+			'To: '.self::stripCrlf(implode(', ', $addresses)),
+			'Subject: '.$subject,
+			'MIME-Version: 1.0',
+			'Content-Type: text/plain; charset=UTF-8',
+			'Content-Transfer-Encoding: 8bit'
+		];
+
+		file_put_contents($tmp, implode("\r\n", $headers)."\r\n\r\n".$body);
+
+		$rcpt_args = [];
+
+		foreach ($addresses as $addr) {
+			$rcpt_args[] = '--mail-rcpt '.escapeshellarg($addr);
+		}
+
+		// Cada token do shell e escapado como um todo (nunca string concatenada
+		// com partes escapadas separadamente) - mais facil de auditar.
+		$cmd = sprintf(
+			'(timeout 12 curl --silent --connect-timeout 5 --max-time 10 --upload-file %s %s'.
+				' --mail-from %s %s; rm -f %s) > /dev/null 2>&1 &',
+			escapeshellarg($tmp),
+			escapeshellarg('smtp://'.$host.':'.$port),
+			escapeshellarg($from),
+			implode(' ', $rcpt_args),
+			escapeshellarg($tmp)
+		);
+
+		exec($cmd);
+
+		self::debug('sendMail: notificacao disparada em background para '.implode(', ', $addresses));
 	}
 
 	// -----------------------------------------------------------------------

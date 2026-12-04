@@ -6,9 +6,9 @@ Revisão da tela (dashboard "Correios" com impersonação ativa) + código do re
 > README. Ficaram de fora, por serem mudanças de produto e não correções:
 >
 > - **item 9** (notificação por e-mail ao usuário impersonado) — a justificativa obrigatória
->   (`require_reason`) foi implementada, o e-mail não;
-> - **item 11**, parte do `revoke` — o dry-run com lista nominal das roles entrou; revogar acesso
->   ao módulo continua sendo pela UI do Zabbix;
+>   (`require_reason`) foi implementada na 1.2.0; o e-mail (`notify_target`) saiu na 1.4.0;
+> - **item 11**, parte do `revoke` — o dry-run com lista nominal das roles entrou na 1.2.0; a
+>   gestão granular (grant **e** revoke, role a role) saiu na 1.4.0;
 > - **item 14** (ícone SVG no manifest);
 > - **item 17** (trocar o anti-CSRF próprio pelo `_csrf_token` nativo) — o esquema atual
 >   (POST + `X-Requested-With`) é sólido contra CSRF cross-origin; a troca é uma melhoria de
@@ -25,6 +25,11 @@ Revisão da tela (dashboard "Correios" com impersonação ativa) + código do re
 > para `ui.default_access` no diagnóstico de dashboard, bypass incondicional de `.php` no guard de
 > somente-leitura em modo blacklist, e corrida em duplo clique no início da impersonação. Ver o
 > Changelog no README.
+>
+> **Addendum (v1.4.0):** os dois itens de produto que restavam desta rodada — item 9 (e-mail) e a
+> parte `revoke` do item 11 (gestão granular por role) — saíram na 1.4.0. Ver o Changelog no
+> README. Seguem em aberto apenas o item 14 (ícone SVG) e o item 17 (decisão consciente, não é
+> bug).
 
 ---
 

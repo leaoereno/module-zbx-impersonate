@@ -133,6 +133,7 @@ class ImpersonateList extends CController {
 		$banner = 1;
 		$require_reason = 0;
 		$stale_after = 86400;
+		$notify_target = 0;
 		$debug = 0;
 		$debug_file = '';
 		$moduleid = '';
@@ -147,6 +148,7 @@ class ImpersonateList extends CController {
 			$banner = (int) ImpersonateHelper::option('banner', 1);
 			$require_reason = (int) ImpersonateHelper::option('require_reason', 0);
 			$stale_after = (int) ImpersonateHelper::option('stale_after', 86400);
+			$notify_target = (int) ImpersonateHelper::option('notify_target', 0);
 			$debug = (int) ImpersonateHelper::option('debug', 0);
 			$debug_file = (string) ImpersonateHelper::option('debug_file', '');
 			$moduleid = $module->getModuleId();
@@ -162,6 +164,7 @@ class ImpersonateList extends CController {
 			'banner'                   => $banner,
 			'require_reason'           => $require_reason,
 			'stale_after'              => $stale_after,
+			'notify_target'            => $notify_target,
 			'debug'                    => $debug,
 			'debug_file'               => $debug_file,
 			'local_config'             => ImpersonateHelper::hasLocalConfig(),

@@ -65,13 +65,17 @@ $require_reason = (int) $data['config']['require_reason'] === 1;
                 expiração automática em <strong><?= $ttl > 0 ? (int) round($ttl / 60).' minutos' : 'nunca' ?></strong>&nbsp;&middot;
                 alvos Super Admin <strong><?= (int) $data['config']['block_super_admin_target'] === 1 ? 'bloqueados' : 'permitidos' ?></strong>&nbsp;&middot;
                 banner de aviso <strong><?= (int) $data['config']['banner'] === 1 ? 'ligado' : 'desligado' ?></strong>&nbsp;&middot;
-                motivo obrigatório <strong><?= $require_reason ? 'sim' : 'não' ?></strong>.
+                motivo obrigatório <strong><?= $require_reason ? 'sim' : 'não' ?></strong>&nbsp;&middot;
+                notificação por e-mail ao alvo <strong><?= (int) $data['config']['notify_target'] === 1 ? 'ligada' : 'desligada' ?></strong>.
                 Toda impersonação é gravada em <code>module_impersonate_log</code> e também gera um
                 <code>Login</code> no audit log nativo do Zabbix, em nome do usuário alvo.
                 <div style="margin-top:8px;">
                     Erros como <em>"No permissions to referred object"</em> ou <em>"Invalid parameter Item"</em>
                     aparecendo nos widgets durante a impersonação <strong>não são falha do módulo</strong>:
                     é o que o usuário realmente vê &mdash; e normalmente é o achado do troubleshooting.
+                </div>
+                <div style="margin-top:10px;">
+                    <button type="button" class="btn btn-outline btn-sm" id="im-manage-roles">Gerenciar acesso do módulo por role</button>
                 </div>
             </div>
         </div>
@@ -271,6 +275,29 @@ $require_reason = (int) $data['config']['require_reason'] === 1;
     </div>
 </div>
 
+<div class="modal-backdrop" id="im-roles-modal">
+    <div class="modal-box" style="width:580px;">
+        <div class="modal-hdr">
+            <h3>Gerenciar acesso do módulo por role</h3>
+            <button type="button" class="modal-close" id="im-roles-close">&times;</button>
+        </div>
+        <div class="modal-body">
+            <div class="im-block" style="margin-bottom:12px;">
+                Marque as roles que devem enxergar o módulo <strong>Impersonate</strong>. Desmarcar uma role
+                <strong>revoga</strong> o acesso dela &mdash; usuários dessa role deixam de poder ser
+                impersonados, porque o Zabbix nem carrega o <code>Module.php</code> para eles. Nenhuma outra
+                permissão da role é tocada.
+            </div>
+            <div id="im-roles-loading" class="im-block">Carregando roles...</div>
+            <div id="im-roles-list"></div>
+        </div>
+        <div class="modal-footer">
+            <button type="button" class="btn btn-outline" id="im-roles-cancel">Cancelar</button>
+            <button type="button" class="btn btn-primary" id="im-roles-apply">Aplicar alterações</button>
+        </div>
+    </div>
+</div>
+
 <script>
 (function () {
     'use strict';
@@ -288,6 +315,13 @@ $require_reason = (int) $data['config']['require_reason'] === 1;
     var confirmReasonInput = document.getElementById('im-confirm-reason');
     var confirmOkBtn = document.getElementById('im-confirm-ok');
     var pendingImpersonate = null;
+
+    var rolesModal = document.getElementById('im-roles-modal');
+    var rolesLoading = document.getElementById('im-roles-loading');
+    var rolesList = document.getElementById('im-roles-list');
+    var rolesApplyBtn = document.getElementById('im-roles-apply');
+    var rolesOriginal = {};   // roleid -> has_access original, para calcular o diff no Aplicar.
+    var rolesCurrentId = '';  // roleid de QUEM esta logado agora - nunca pode ser revogada aqui.
 
     function esc(v) {
         return String(v === null || v === undefined ? '' : v)
@@ -430,6 +464,206 @@ $require_reason = (int) $data['config']['require_reason'] === 1;
         pendingImpersonate = null;
     }
 
+    // ---------------------------------------------------------------- gestao de roles
+
+    function closeRolesModal() {
+        rolesModal.classList.remove('open');
+        rolesList.innerHTML = '';
+        rolesOriginal = {};
+    }
+
+    function renderRolesList(roles) {
+        var html = '';
+
+        roles.forEach(function (r) {
+            var isSelf = r.roleid === rolesCurrentId;
+            var disabled = r.readonly || isSelf;
+            var badges = '';
+
+            if (r.readonly) {
+                badges += ' <span class="badge badge-gray" title="CRole::checkReadonly() recusa update ' +
+                    'nesta role - mude pela UI nativa se precisar.">readonly</span>';
+            }
+            if (isSelf) {
+                badges += ' <span class="badge badge-info" title="Revogar aqui ocultaria o módulo para ' +
+                    'você mesmo na próxima navegação. Use Users -> User roles na UI nativa se tiver ' +
+                    'certeza.">sua role atual</span>';
+            }
+
+            rolesOriginal[r.roleid] = r.has_access;
+
+            html += '<label style="display:flex;align-items:center;gap:10px;padding:8px 2px;' +
+                    'border-bottom:1px solid var(--c-border);font-size:13px;' +
+                    (disabled ? 'opacity:.6;' : 'cursor:pointer;') + '">' +
+                '<input type="checkbox" data-roleid="' + esc(r.roleid) + '"' +
+                    (r.has_access ? ' checked' : '') + (disabled ? ' disabled' : '') + '>' +
+                '<span style="flex:1;">' + esc(r.name) + '</span>' + badges +
+            '</label>';
+        });
+
+        rolesList.innerHTML = html || '<div class="im-block">Nenhuma role encontrada.</div>';
+    }
+
+    function loadRolesModal() {
+        rolesLoading.style.display = 'block';
+        rolesList.innerHTML = '';
+        rolesModal.classList.add('open');
+
+        post('zbx.impersonate.grant', { submit_action: 'list' })
+            .then(function (res) {
+                if (res && res.error && res.error.title) {
+                    closeRolesModal();
+                    showStatus(res.error.title, false);
+                    return;
+                }
+                if (!res || !res.success) {
+                    closeRolesModal();
+                    showStatus((res && res.error) || 'Falha ao listar as roles.', false);
+                    return;
+                }
+
+                rolesCurrentId = res.current_roleid || '';
+                renderRolesList(res.roles);
+            })
+            .catch(function (err) {
+                closeRolesModal();
+                showStatus('Erro de rede: ' + err, false);
+            })
+            .finally(function () { rolesLoading.style.display = 'none'; });
+    }
+
+    function applyRolesChanges(dryRun) {
+        var grant = [];
+        var revoke = [];
+
+        rolesList.querySelectorAll('input[type=checkbox]').forEach(function (cb) {
+            var roleid = cb.dataset.roleid;
+            var was = !!rolesOriginal[roleid];
+            var checked = cb.checked;
+
+            if (checked && !was) { grant.push(roleid); }
+            else if (!checked && was) { revoke.push(roleid); }
+        });
+
+        if (!grant.length && !revoke.length) {
+            return Promise.resolve({ success: true, error: '', would_grant: [], would_revoke: [],
+                granted: [], revoked: [], already: [], readonly: [], blocked_self: [], failed: []
+            });
+        }
+
+        return post('zbx.impersonate.grant', {
+            submit_action: 'apply',
+            dry_run: dryRun ? '1' : '0',
+            grant_roleids: JSON.stringify(grant),
+            revoke_roleids: JSON.stringify(revoke)
+        });
+    }
+
+    function summarizeRolesResult(res, dryRun) {
+        var parts = [];
+        var grantNames = dryRun ? res.would_grant : res.granted;
+        var revokeNames = dryRun ? res.would_revoke : res.revoked;
+
+        if (grantNames.length) {
+            parts.push((dryRun ? 'vai conceder em ' : 'concedido em ') + grantNames.length +
+                ' role(s): ' + grantNames.join(', '));
+        }
+        if (revokeNames.length) {
+            parts.push((dryRun ? 'vai revogar de ' : 'revogado de ') + revokeNames.length +
+                ' role(s): ' + revokeNames.join(', '));
+        }
+        if (res.already.length) {
+            parts.push(res.already.length + ' já estava(m) no estado desejado');
+        }
+        if (res.blocked_self.length) {
+            parts.push('IGNORADA (sua própria role atual, não pode revogar aqui): ' +
+                res.blocked_self.join(', '));
+        }
+        if (res.readonly.length) {
+            parts.push('ignorada(s) por serem readonly: ' + res.readonly.join(', '));
+        }
+        if (res.failed.length) {
+            parts.push('FALHOU em: ' + res.failed.join('; '));
+        }
+
+        return parts.join(' · ') || 'Nada a fazer.';
+    }
+
+    if (rolesApplyBtn) {
+        document.getElementById('im-manage-roles').addEventListener('click', loadRolesModal);
+        document.getElementById('im-roles-cancel').addEventListener('click', closeRolesModal);
+        document.getElementById('im-roles-close').addEventListener('click', closeRolesModal);
+        rolesModal.addEventListener('click', function (ev) { if (ev.target === rolesModal) { closeRolesModal(); } });
+
+        rolesApplyBtn.addEventListener('click', function () {
+            rolesApplyBtn.disabled = true;
+            rolesApplyBtn.textContent = 'Verificando...';
+
+            // Passo 1: dry-run, igual ao fluxo de "Liberar em todas as roles" - nunca
+            // aplicar sem mostrar nominalmente o que vai mudar.
+            applyRolesChanges(true)
+                .then(function (res) {
+                    if (res && res.error && res.error.title) {
+                        showStatus(res.error.title, false);
+                        return;
+                    }
+                    if (!res || !res.success) {
+                        showStatus((res && res.error) || 'Falha ao verificar as mudanças.', false);
+                        return;
+                    }
+
+                    var totalChanges = res.would_grant.length + res.would_revoke.length;
+
+                    if (!totalChanges) {
+                        showStatus(summarizeRolesResult(res, true), true);
+                        return;
+                    }
+
+                    var msg = 'Aplicar estas mudanças de acesso ao módulo Impersonate?\n\n';
+
+                    if (res.would_grant.length) {
+                        msg += 'CONCEDER em: ' + res.would_grant.join(', ') + '\n';
+                    }
+                    if (res.would_revoke.length) {
+                        msg += 'REVOGAR de: ' + res.would_revoke.join(', ') + '\n' +
+                            '(usuários destas roles deixam de poder ser impersonados)\n';
+                    }
+                    if (res.blocked_self.length) {
+                        msg += '\nSua própria role atual não será tocada mesmo se desmarcada.\n';
+                    }
+
+                    if (!window.confirm(msg)) {
+                        showStatus('Nada foi alterado.', true);
+                        return;
+                    }
+
+                    // Passo 2: aplica de verdade.
+                    return applyRolesChanges(false).then(function (res2) {
+                        if (res2 && res2.error && res2.error.title) {
+                            showStatus(res2.error.title, false);
+                            return;
+                        }
+                        if (!res2 || !res2.success) {
+                            showStatus((res2 && res2.error) || 'Falha ao aplicar as mudanças.', false);
+                            return;
+                        }
+
+                        showStatus(summarizeRolesResult(res2, false), res2.failed.length === 0);
+                        closeRolesModal();
+
+                        if (res2.granted.length || res2.revoked.length) {
+                            window.setTimeout(function () { window.location.reload(); }, 1800);
+                        }
+                    });
+                })
+                .catch(function (err) { showStatus('Erro de rede: ' + err, false); })
+                .finally(function () {
+                    rolesApplyBtn.disabled = false;
+                    rolesApplyBtn.textContent = 'Aplicar alterações';
+                });
+        });
+    }
+
     // ---------------------------------------------------------------- dashboards
 
     function renderDashboardList(res) {
@@ -550,6 +784,7 @@ $require_reason = (int) $data['config']['require_reason'] === 1;
         }
         closeModal();
         closeConfirmModal();
+        closeRolesModal();
     });
 
     var grantBtn = document.getElementById('im-grant');
