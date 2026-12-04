@@ -150,10 +150,11 @@ CSS;
 .im-wrap .btn-outline, .modal-backdrop .btn-outline { background:var(--c-card); color:var(--c-text);
     border:1px solid var(--c-border); }
 .im-wrap .btn-outline:hover { border-color:var(--c-accent); color:var(--c-accent); background:var(--c-accent-light); }
-.im-wrap .btn-danger-outline { background:var(--c-card); color:var(--c-danger); border:1px solid var(--c-danger-border); }
-.im-wrap .btn-danger-outline:hover { background:var(--c-danger-bg); }
-.im-wrap .btn-danger-outline:disabled { color:var(--c-muted); border-color:var(--c-border);
-    cursor:not-allowed; background:var(--c-bg); }
+.im-wrap .btn-danger-outline, .modal-backdrop .btn-danger-outline { background:var(--c-card);
+    color:var(--c-danger); border:1px solid var(--c-danger-border); }
+.im-wrap .btn-danger-outline:hover, .modal-backdrop .btn-danger-outline:hover { background:var(--c-danger-bg); }
+.im-wrap .btn-danger-outline:disabled, .modal-backdrop .btn-danger-outline:disabled { color:var(--c-muted);
+    border-color:var(--c-border); cursor:not-allowed; background:var(--c-bg); }
 .im-wrap .btn-sm { height:30px; padding:0 12px; font-size:12px; }
 
 .im-wrap .badge, .modal-backdrop .badge { display:inline-flex; align-items:center; gap:3px;

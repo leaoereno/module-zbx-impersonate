@@ -1082,6 +1082,21 @@ class ImpersonateHelper {
 			return $fail(_('Falha ao gravar o log de auditoria. A impersonacao foi cancelada.'));
 		}
 
+		// Re-checagem tardia: a checagem de isImpersonating() no topo desta funcao
+		// roda ANTES de CUser::loginByUsername()/logStart(), que fazem I/O (DB, hash
+		// de senha). Um duplo clique ou aba duplicada pode mandar duas requisicoes
+		// da MESMA sessao PHP quase juntas; se a outra ja terminou e gravou o estado
+		// enquanto esta request ainda estava aqui dentro, nao sobrescrever o que ela
+		// gravou - desfaz o que ESTA request criou (sessao + linha de log) e falha.
+		if (self::isImpersonating()) {
+			self::deleteSession((string) $user_data['sessionid'], $target_userid);
+			self::logEnd($logid, self::END_INVALID);
+
+			return $fail(_(
+				'Ja existe uma impersonacao ativa (requisicao concorrente). Encerre a atual antes de iniciar outra.'
+			));
+		}
+
 		self::setState([
 			'origin_userid'   => $actor_userid,
 			'origin_username' => $actor_username,
@@ -1373,13 +1388,23 @@ class ImpersonateHelper {
 			$rows[] = (int) $row['logid'];
 		}
 
-		foreach ($rows as $logid) {
-			self::logEnd($logid, self::END_STALE);
+		if (!$rows) {
+			return 0;
 		}
 
-		if ($rows) {
-			self::debug('closeStaleLogRows: '.count($rows).' evento(s) fechado(s) como stale');
-		}
+		// UPDATE em lote (dbConditionId monta o IN (...)) em vez de um logEnd() por
+		// linha - evitava N UPDATEs separados quando N eventos ficavam stale juntos.
+		\DBexecute(
+			'UPDATE '.self::LOG_TABLE.
+			' SET ended='.\zbx_dbstr((string) time()).','.
+				'end_reason='.\zbx_dbstr(self::END_STALE).','.
+				'origin_sessionid='.\zbx_dbstr('').
+			' WHERE '.\dbConditionId('logid', $rows).
+				' AND ended=0',
+			1
+		);
+
+		self::debug('closeStaleLogRows: '.count($rows).' evento(s) fechado(s) como stale');
 
 		return count($rows);
 	}
@@ -1553,10 +1578,11 @@ class ImpersonateHelper {
 			return true;
 		}
 
-		if (substr($action, -4) === '.php') {
-			return false;
-		}
-
+		// NAO ha mais bypass incondicional para ".php" aqui: uma pagina legada de
+		// escrita que nao estivesse em WRITE_ACTIONS passaria despercebida pelo
+		// guard. As paginas legadas de leitura conhecidas (chart*.php, image.php,
+		// jsrpc.php via WRITE_ACTIONS acima, etc.) nao tem segmento nenhum batendo
+		// em WRITE_SUFFIXES, entao caem no "return false" abaixo do mesmo jeito.
 		$suffixes = array_merge(self::WRITE_SUFFIXES, array_map('strtolower', $extra_suffixes));
 
 		foreach ($segments as $segment) {

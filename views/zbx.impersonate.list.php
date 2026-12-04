@@ -247,6 +247,30 @@ $require_reason = (int) $data['config']['require_reason'] === 1;
     </div>
 </div>
 
+<div class="modal-backdrop" id="im-confirm-modal">
+    <div class="modal-box" style="width:460px;">
+        <div class="modal-hdr">
+            <h3>Confirmar impersonação</h3>
+            <button type="button" class="modal-close" id="im-confirm-close">&times;</button>
+        </div>
+        <div class="modal-body">
+            <p id="im-confirm-text" style="margin:0 0 12px;"></p>
+            <div id="im-confirm-reason-wrap" style="display:none;">
+                <label for="im-confirm-reason" style="display:block;font-size:11px;font-weight:700;
+                        color:var(--c-muted);text-transform:uppercase;letter-spacing:.4px;margin-bottom:6px;">
+                    Motivo (obrigatório, vai para o log de auditoria)
+                </label>
+                <textarea class="im-reason" id="im-confirm-reason"
+                    placeholder='Ex.: &quot;ticket 12345 - usuário relata dashboard vazio&quot;'></textarea>
+            </div>
+        </div>
+        <div class="modal-footer">
+            <button type="button" class="btn btn-outline" id="im-confirm-cancel">Cancelar</button>
+            <button type="button" class="btn btn-danger-outline" id="im-confirm-ok">Impersonar</button>
+        </div>
+    </div>
+</div>
+
 <script>
 (function () {
     'use strict';
@@ -257,6 +281,13 @@ $require_reason = (int) $data['config']['require_reason'] === 1;
     var modalBody = document.getElementById('im-modal-body');
     var modalTitle = document.getElementById('im-modal-title');
     var statusBox = document.getElementById('im-status');
+
+    var confirmModal = document.getElementById('im-confirm-modal');
+    var confirmText = document.getElementById('im-confirm-text');
+    var confirmReasonWrap = document.getElementById('im-confirm-reason-wrap');
+    var confirmReasonInput = document.getElementById('im-confirm-reason');
+    var confirmOkBtn = document.getElementById('im-confirm-ok');
+    var pendingImpersonate = null;
 
     function esc(v) {
         return String(v === null || v === undefined ? '' : v)
@@ -391,6 +422,14 @@ $require_reason = (int) $data['config']['require_reason'] === 1;
         modalBody.innerHTML = '';
     }
 
+    // Reaproveita o modal de confirmacao (em vez de window.confirm + window.prompt,
+    // que nao tem como validar nem exibir o campo de motivo com conforto).
+    function closeConfirmModal() {
+        confirmModal.classList.remove('open');
+        confirmReasonInput.value = '';
+        pendingImpersonate = null;
+    }
+
     // ---------------------------------------------------------------- dashboards
 
     function renderDashboardList(res) {
@@ -498,7 +537,20 @@ $require_reason = (int) $data['config']['require_reason'] === 1;
     document.getElementById('im-modal-close').addEventListener('click', closeModal);
     document.getElementById('im-modal-dismiss').addEventListener('click', closeModal);
     modal.addEventListener('click', function (ev) { if (ev.target === modal) { closeModal(); } });
-    document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') { closeModal(); } });
+
+    document.getElementById('im-confirm-close').addEventListener('click', closeConfirmModal);
+    document.getElementById('im-confirm-cancel').addEventListener('click', closeConfirmModal);
+    confirmModal.addEventListener('click', function (ev) {
+        if (ev.target === confirmModal) { closeConfirmModal(); }
+    });
+
+    document.addEventListener('keydown', function (ev) {
+        if (ev.key !== 'Escape') {
+            return;
+        }
+        closeModal();
+        closeConfirmModal();
+    });
 
     var grantBtn = document.getElementById('im-grant');
 
@@ -681,40 +733,46 @@ $require_reason = (int) $data['config']['require_reason'] === 1;
 
         var username = impBtn.dataset.username;
 
-        if (!window.confirm(
-            'Assumir a sessão de "' + username + '"?\n\n' +
-            'Você sai da sua própria sessão até encerrar a impersonação pelo item ' +
-            '"Sair da impersonação" no topo do menu lateral.\n\n' +
-            'Esta ação fica registrada no log de auditoria.'
-        )) {
+        pendingImpersonate = { btn: impBtn };
+
+        confirmText.textContent = 'Assumir a sessão de "' + username + '"? Você sai da sua própria ' +
+            'sessão até encerrar a impersonação pelo item "Sair da impersonação" no topo do menu ' +
+            'lateral. Esta ação fica registrada no log de auditoria.';
+        confirmReasonWrap.style.display = REQUIRE_REASON ? 'block' : 'none';
+        confirmModal.classList.add('open');
+
+        if (REQUIRE_REASON) {
+            window.setTimeout(function () { confirmReasonInput.focus(); }, 0);
+        }
+    });
+
+    confirmOkBtn.addEventListener('click', function () {
+        if (!pendingImpersonate) {
             return;
         }
 
         var reason = '';
 
         if (REQUIRE_REASON) {
-            reason = window.prompt(
-                'Motivo da impersonação (obrigatório, vai para o log de auditoria):\n\n' +
-                'Ex.: "ticket 12345 - usuário relata dashboard vazio"'
-            );
-
-            if (reason === null) {
-                return;
-            }
-
-            reason = reason.trim();
+            reason = confirmReasonInput.value.trim();
 
             if (reason === '') {
                 showStatus('Motivo obrigatório: a impersonação não foi iniciada.', false);
+                confirmReasonInput.focus();
                 return;
             }
         }
+
+        var impBtn = pendingImpersonate.btn;
+        var userid = impBtn.dataset.impersonate;
+
+        closeConfirmModal();
 
         impBtn.disabled = true;
         impBtn.textContent = 'Entrando...';
 
         post('zbx.impersonate.start', {
-                userid: impBtn.dataset.impersonate,
+                userid: userid,
                 reason: reason,
                 submit_action: 'start'
             })

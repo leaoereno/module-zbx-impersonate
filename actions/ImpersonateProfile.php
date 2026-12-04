@@ -43,6 +43,17 @@ class ImpersonateProfile extends CController {
 	}
 
 	protected function doAction(): void {
+		// Mesma validacao que as demais actions AJAX do modulo (Dashboards, DashDiag,
+		// Grant, Start) ja fazem - unifica o padrao, embora aqui o endpoint seja
+		// somente leitura e protegido por checkPermissions().
+		if (!\isRequestMethod('post') || !ImpersonateHelper::isAjaxRequest()) {
+			$this->setResponse(new CControllerResponseData([
+				'payload' => ['success' => false, 'error' => 'Requisicao invalida: use POST via XMLHttpRequest.']
+			]));
+
+			return;
+		}
+
 		$userid = (int) $this->getInput('userid');
 		$user = ImpersonateHelper::getUser($userid);
 

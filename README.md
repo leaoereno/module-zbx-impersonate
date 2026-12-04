@@ -605,6 +605,37 @@ frontends atrás de F5 BIG-IP · módulos em `/usr/share/zabbix/modules/`
 
 ## Changelog
 
+### 1.3.1
+
+**Corrigido**
+
+- **Diagnóstico de dashboard não considerava `ui.default_access`.** `isDashboardUiBlocked()` só olhava
+  a `role_rule` explícita de `ui.monitoring.dash*`; numa role sem essa linha e com
+  `ui.default_access=0` (default-deny de UI, raro mas válido) a seção Dashboards estava de fato
+  escondida, mas o diagnóstico respondia "não bloqueado". Agora cai no mesmo default geral da role,
+  como `roleHasModuleAccess()` já faz para `modules.default_access`.
+- **Bypass incondicional para qualquer ação `.php` no modo `readonly_mode: "blacklist"`.** Uma
+  página legada de escrita que não estivesse na lista explícita `WRITE_ACTIONS` passava despercebida
+  pelo guard de somente-leitura só por terminar em `.php`. Agora `.php` cai na mesma checagem por
+  segmento que as demais actions — as páginas de leitura conhecidas (`chart*.php`, `image.php`...)
+  continuam passando normalmente, porque nenhum segmento do nome bate em `WRITE_SUFFIXES`.
+- **Corrida em duplo clique/aba duplicada ao iniciar a impersonação.** `start()` só checava
+  `isImpersonating()` uma vez, antes do `CUser::loginByUsername()`/gravação do log. Duas requisições
+  quase simultâneas da mesma sessão podiam criar sessão e linha de log duplicadas e órfãs. Há agora
+  uma re-checagem logo antes de `setState()`: se outra requisição já venceu, esta desfaz o que criou
+  e falha com mensagem explícita, em vez de sobrescrever o estado já gravado.
+- **`window.confirm`/`window.prompt` nativos na confirmação de impersonar** — o `prompt()` nativo não
+  valida nem aceita texto multi-linha com conforto. Trocado por um modal (reaproveitando `.im-reason`,
+  CSS que já existia mas estava morto desde a 1.2.0), completando a sugestão do item 10 do
+  `REVIEW.md`.
+- **`ImpersonateProfile` não validava POST/AJAX** como as demais actions do módulo já fazem
+  (inconsistência de padrão; sem risco de segurança, o endpoint é só leitura e exige Super Admin).
+
+**Alterado**
+
+- `closeStaleLogRows()` fechava eventos stale um a um (N `UPDATE`s); agora é um único `UPDATE` em
+  lote via `dbConditionId()`.
+
 ### 1.3.0
 
 **Alterado**

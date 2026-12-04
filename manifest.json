@@ -2,7 +2,7 @@
     "manifest_version": 2,
     "id": "zbx-impersonate",
     "name": "Impersonate",
-    "version": "1.3.0",
+    "version": "1.3.1",
     "namespace": "ZbxImpersonate",
     "author": "Rafael M. A. Leão Ereno - MALE",
     "description": "Permite que Super Admins assumam a sessão de usuários User e Admin do Zabbix (login as) para troubleshooting, com visão idêntica à do usuário, trava de somente-leitura, expiração automática e log de auditoria.",

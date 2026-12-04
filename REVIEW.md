@@ -17,6 +17,14 @@ Revisão da tela (dashboard "Correios" com impersonação ativa) + código do re
 > **Correção da própria revisão:** o item 6 sugeria `DB::reserveIds()`. Não serve — ele chama
 > `DB::getSchema($table)` e a tabela do módulo não existe em `include/schema.inc.php`, então a
 > chamada lançaria `DBException`. A colisão de `logid` foi resolvida com retry na chave primária.
+>
+> **Addendum (v1.3.1):** o item 10 tinha uma lacuna residual — a justificativa obrigatória
+> (`require_reason`) foi implementada na 1.2.0, mas via `window.prompt()` nativo em vez do modal
+> sugerido aqui; o CSS `.im-reason` já existia mas ficou morto. Resolvido na 1.3.1, junto com três
+> bugs encontrados numa revisão de código posterior e não listados nesta rodada: fallback ausente
+> para `ui.default_access` no diagnóstico de dashboard, bypass incondicional de `.php` no guard de
+> somente-leitura em modo blacklist, e corrida em duplo clique no início da impersonação. Ver o
+> Changelog no README.
 
 ---
 

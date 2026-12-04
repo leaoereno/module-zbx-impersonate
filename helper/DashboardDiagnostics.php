@@ -506,15 +506,33 @@ class DashboardDiagnostics {
 	 *
 	 * Se esconder, nenhum widget importa - o usuario nem chega na tela. Vale
 	 * dizer isso primeiro, antes de listar 30 problemas de permissao.
+	 *
+	 * Sem role_rule explicita para "ui.monitoring.dash*", vale o default geral de
+	 * UI da role (ui.default_access) - mesmo padrao que roleHasModuleAccess() do
+	 * ImpersonateHelper usa para "modules.default_access". Sem este fallback, uma
+	 * role com ui.default_access=0 (default-deny de UI, raro mas valido) escondia
+	 * a secao Dashboards sem o diagnostico perceber.
 	 */
 	private static function isDashboardUiBlocked(string $roleid): bool {
-		$row = \DBfetch(\DBselect(
-			'SELECT value_int FROM role_rule'.
+		$rules = [];
+		$result = \DBselect(
+			'SELECT name,value_int FROM role_rule'.
 			' WHERE roleid='.\zbx_dbstr($roleid).
-				' AND name LIKE '.\zbx_dbstr('ui.monitoring.dash%')
-		));
+				' AND (name LIKE '.\zbx_dbstr('ui.monitoring.dash%').
+					' OR name='.\zbx_dbstr('ui.default_access').')'
+		);
 
-		return $row ? (int) $row['value_int'] === 0 : false;
+		while ($row = \DBfetch($result)) {
+			$rules[(string) $row['name']] = (int) $row['value_int'];
+		}
+
+		foreach ($rules as $name => $value) {
+			if ($name !== 'ui.default_access') {
+				return $value === 0;
+			}
+		}
+
+		return array_key_exists('ui.default_access', $rules) && $rules['ui.default_access'] === 0;
 	}
 
 	// -----------------------------------------------------------------------
