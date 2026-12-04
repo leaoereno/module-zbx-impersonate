@@ -1,4 +1,4 @@
-# module-zbx-inpersonate
+# module-zbx-impersonate
 
 Módulo de **impersonação (login as)** para Zabbix 7.0 LTS.
 
@@ -145,7 +145,7 @@ específico faz **todo `git pull` conflitar**. Use um `config.local.json` ao lad
 pelo git, sobrepõe o manifest chave a chave, e vale só naquele frontend:
 
 ```bash
-cd /usr/share/zabbix/modules/module-zbx-inpersonate
+cd /usr/share/zabbix/modules/module-zbx-impersonate
 cp config.local.json.example config.local.json
 vim config.local.json
 chown apache:apache config.local.json
@@ -154,7 +154,7 @@ chown apache:apache config.local.json
 ```json
 {
     "debug": 1,
-    "debug_file": "/usr/share/zabbix/modules/module-zbx-inpersonate/debug.log"
+    "debug_file": "/usr/share/zabbix/modules/module-zbx-impersonate/debug.log"
 }
 ```
 
@@ -306,8 +306,8 @@ filter, select, test, validate, compare, download, stats`.
 
 ```bash
 cd /usr/share/zabbix/modules
-git clone https://github.com/leaoereno/module-zbx-inpersonate.git
-cd module-zbx-inpersonate
+git clone https://github.com/leaoereno/module-zbx-impersonate.git
+cd module-zbx-impersonate
 ./install.sh
 ```
 
@@ -316,13 +316,13 @@ cd module-zbx-inpersonate
 > depois de **qualquer** pull manual como root.
 >
 > Se der *"detected dubious ownership"*, resolva uma vez por servidor:
-> `git config --global --add safe.directory /usr/share/zabbix/modules/module-zbx-inpersonate`
+> `git config --global --add safe.directory /usr/share/zabbix/modules/module-zbx-impersonate`
 
 ### Via cópia
 
 ```bash
-tar xzf module-zbx-inpersonate.tar.gz -C /tmp
-cd /tmp/module-zbx-inpersonate
+tar xzf module-zbx-impersonate.tar.gz -C /tmp
+cd /tmp/module-zbx-impersonate
 ./install.sh
 ```
 
@@ -422,7 +422,7 @@ sem isso o guard de somente-leitura, o banner e o botão de sair simplesmente n�
 ## Estrutura
 
 ```
-module-zbx-inpersonate/
+module-zbx-impersonate/
 ├── manifest.json                     # id, namespace, actions (class + layout + view), config
 ├── Module.php                        # init(): expiração, banner, menu · onBeforeAction(): guard
 ├── actions/
@@ -585,7 +585,7 @@ OPcache. `systemctl restart php-fpm` — em **todos** os frontends atrás do F5.
 ## Desinstalação
 
 1. Administration → General → Modules → desabilitar **Impersonate**
-2. `rm -rf /usr/share/zabbix/modules/module-zbx-inpersonate` (em cada frontend)
+2. `rm -rf /usr/share/zabbix/modules/module-zbx-impersonate` (em cada frontend)
 3. Limpeza opcional do banco (bloco 4 de `sql/role_rule.sql`):
 
 ```sql

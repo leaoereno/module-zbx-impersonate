@@ -6,7 +6,7 @@
     "namespace": "ZbxImpersonate",
     "author": "Rafael M. A. Leão Ereno - MALE",
     "description": "Permite que Super Admins assumam a sessão de usuários User e Admin do Zabbix (login as) para troubleshooting, com visão idêntica à do usuário, trava de somente-leitura, expiração automática e log de auditoria.",
-    "url": "https://github.com/leaoereno/module-zbx-inpersonate",
+    "url": "https://github.com/leaoereno/module-zbx-impersonate",
     "icon": "",
     "config": {
         "session_ttl": 1800,

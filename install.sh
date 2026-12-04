@@ -16,7 +16,7 @@ set -euo pipefail
 
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # O nome da pasta vem do proprio local do script: assim funciona tanto para
-# module-zbx-inpersonate (nome do repo) quanto para qualquer clone renomeado,
+# module-zbx-impersonate (nome do repo) quanto para qualquer clone renomeado,
 # e o SRC == DEST do deploy por git continua sendo detectado corretamente.
 MODULE="${MODULE:-$(basename "${SRC}")}"
 ZBXDIR="${ZBXDIR:-/usr/share/zabbix/modules}"

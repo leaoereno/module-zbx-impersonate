@@ -108,6 +108,6 @@ ORDER BY logid DESC;
 -- ---------------------------------------------------------------------
 
 -- Antes: Administration -> General -> Modules -> desabilitar "Impersonate"
--- e remover /usr/share/zabbix/modules/module-zbx-inpersonate de CADA frontend.
+-- e remover /usr/share/zabbix/modules/module-zbx-impersonate de CADA frontend.
 
 -- DROP TABLE IF EXISTS module_impersonate_log;
